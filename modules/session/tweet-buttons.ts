@@ -2,6 +2,7 @@ import { HoverButtonHost } from '@/components/hover-button-host'
 import {
   TWEET_ACTION_LIKE_SELECTOR,
   TWEET_HEADER_ANCHOR_SELECTOR,
+  TWEET_USER_NAME_SELECTOR,
   isOwnElement,
   listTweets,
 } from '@/modules/tweet/tweet-detector'
@@ -11,6 +12,8 @@ const RIGHT_OFFSET = 88
 const TOP_OFFSET = 10
 /** 与 header 行按钮保持的水平间距 */
 const HEADER_GAP = 6
+/** header 行文字容器需要让出的宽度：按钮本身 + 文字侧、按钮侧各一段间距 */
+const HEADER_RESERVE = BUTTON_SIZE + HEADER_GAP * 2
 /** 与操作栏末尾按钮保持的水平间距 */
 const ACTION_GAP = 6
 /** 按钮到卡片内边缘的最小留白 */
@@ -23,6 +26,13 @@ const SCAN_DELAY = 120
 interface DockSpot {
   left: number
   top: number
+}
+
+/** 为悬浮按钮让出空间而被临时加宽的 header 文字容器 */
+interface HeaderReservation {
+  element: HTMLElement
+  /** 加宽前的内联 padding-right，释放时原样恢复 */
+  paddingRight: string
 }
 
 export interface TweetButtonCallbacks {
@@ -39,9 +49,11 @@ export interface TweetButtonCallbacks {
 export class TweetButtonManager {
   private readonly buttons = new Map<HTMLElement, HoverButtonHost>()
   private readonly patchedPositions = new Set<HTMLElement>()
+  private readonly headerReservations = new Map<HTMLElement, HeaderReservation>()
   private observer: MutationObserver | null = null
   private scanTimer: number | null = null
   private active = false
+  private uiHidden = false
 
   constructor(private readonly callbacks: TweetButtonCallbacks) {}
 
@@ -71,7 +83,19 @@ export class TweetButtonManager {
   }
 
   setHidden(hidden: boolean): void {
+    this.uiHidden = hidden
     for (const host of this.buttons.values()) host.setHidden(hidden)
+
+    // 界面隐藏时把让出的空间还回去，截图里才是 X 的原生排版
+    if (hidden) {
+      for (const article of Array.from(this.headerReservations.keys())) {
+        this.releaseHeaderSpace(article)
+      }
+      return
+    }
+    for (const [article, host] of this.buttons) {
+      if (article.isConnected) this.updatePosition(article, host)
+    }
   }
 
   private scheduleScan(): void {
@@ -129,14 +153,20 @@ export class TweetButtonManager {
 
     // 首选 header 行按钮左侧；该位置被「关注」等按钮占用时（例如详情页主推文）
     // 会让开并停靠到操作栏末尾按钮右侧的空白处。
-    const headerSpot = this.headerSpot(article, originLeft, originTop)
-    if (
-      headerSpot &&
-      !this.hitsTweetControl(article, originLeft + headerSpot.left, originTop + headerSpot.top)
-    ) {
-      this.applySpot(host, headerSpot)
-      return
+    const anchor = article.querySelector<HTMLElement>(TWEET_HEADER_ANCHOR_SELECTOR)
+    if (anchor) {
+      const headerSpot = this.headerSpot(article, anchor, originLeft, originTop)
+      if (
+        headerSpot &&
+        !this.hitsTweetControl(article, originLeft + headerSpot.left, originTop + headerSpot.top)
+      ) {
+        // 名字、账号、时间铺满时会把按钮压在下面，先让 header 文字让出这块空间
+        this.reserveHeaderSpace(article, anchor)
+        this.applySpot(host, headerSpot)
+        return
+      }
     }
+    this.releaseHeaderSpace(article)
 
     const actionSpot = this.actionSpot(article, originLeft, originTop)
     if (
@@ -162,9 +192,12 @@ export class TweetButtonManager {
    * 例如详情页主推文那一行是 [关注][Grok][更多]，停靠在 Grok 左侧会压住关注按钮，
    * 因此要找到整组按钮的最左端再向左让开。
    */
-  private headerSpot(article: HTMLElement, originLeft: number, originTop: number): DockSpot | null {
-    const anchor = article.querySelector<HTMLElement>(TWEET_HEADER_ANCHOR_SELECTOR)
-    if (!anchor) return null
+  private headerSpot(
+    article: HTMLElement,
+    anchor: HTMLElement,
+    originLeft: number,
+    originTop: number,
+  ): DockSpot | null {
     const anchorRect = anchor.getBoundingClientRect()
     if (anchorRect.width < 1 || anchorRect.height < 1) return null
 
@@ -228,11 +261,69 @@ export class TweetButtonManager {
     return false
   }
 
+  /**
+   * 让 header 行的「名字 + 账号 + 时间」容器在右侧留出按钮的位置。
+   * 长用户名会像原生控件一样提前省略，而不是被绝对定位的按钮压住。
+   */
+  private reserveHeaderSpace(article: HTMLElement, anchor: HTMLElement): void {
+    if (this.uiHidden) return
+    const container = findHeaderTextContainer(article, anchor)
+    const existing = this.headerReservations.get(article)
+    if (existing && existing.element !== container) {
+      // X 重渲染换掉了 header 节点，先恢复旧节点再记录新节点
+      this.restoreHeaderReservation(existing)
+      this.headerReservations.delete(article)
+    }
+    if (!container) return
+    if (!this.headerReservations.has(article)) {
+      this.headerReservations.set(article, {
+        element: container,
+        paddingRight: container.style.paddingRight,
+      })
+    }
+    const reserve = `${HEADER_RESERVE}px`
+    if (container.style.paddingRight !== reserve) container.style.paddingRight = reserve
+  }
+
+  private releaseHeaderSpace(article: HTMLElement): void {
+    const record = this.headerReservations.get(article)
+    if (!record) return
+    this.headerReservations.delete(article)
+    this.restoreHeaderReservation(record)
+  }
+
+  private restoreHeaderReservation(record: HeaderReservation): void {
+    if (!record.element.isConnected) return
+    if (record.paddingRight) record.element.style.paddingRight = record.paddingRight
+    else record.element.style.removeProperty('padding-right')
+  }
+
   private restorePosition(article: HTMLElement): void {
+    this.releaseHeaderSpace(article)
     if (this.patchedPositions.delete(article) && article.isConnected) {
       article.style.removeProperty('position')
     }
   }
+}
+
+/**
+ * header 行中承载「名字 · 账号 · 时间」的弹性容器：
+ * 找到名字与右侧按钮行（Grok / 更多）最近的公共祖先，再取它下面包含名字的那一支。
+ * 给这一支加右内边距，就等于给悬浮按钮预留位置，且右侧按钮组不受影响。
+ */
+function findHeaderTextContainer(article: HTMLElement, anchor: HTMLElement): HTMLElement | null {
+  const userName = article.querySelector<HTMLElement>(TWEET_USER_NAME_SELECTOR)
+  if (!userName || userName.contains(anchor)) return null
+
+  let row = userName.parentElement
+  while (row && row !== article && !row.contains(anchor)) row = row.parentElement
+  // 名字与按钮不在同一个 header 容器里（如引用推文、特殊卡片）时不处理
+  if (!row || row === article) return null
+
+  let container: HTMLElement | null = userName
+  while (container && container.parentElement !== row) container = container.parentElement
+  if (!container || container.contains(anchor)) return null
+  return container
 }
 
 function detectTheme(): 'light' | 'dark' {
