@@ -20,7 +20,7 @@ const ACTION_GAP = 6
 /** 按钮到卡片内边缘的最小留白 */
 const CARD_INSET = 4
 /** 真正会接收点击的控件；用户名等文本链接不算遮挡 */
-const CONTROL_SELECTOR = 'button, [role="button"]'
+const CONTROL_SELECTOR = 'button, [role="button"], a[data-slot="xds-button"]'
 const SCAN_DELAY = 120
 
 /** 相对推文卡片 padding box 的停靠点 */
@@ -209,18 +209,14 @@ export class TweetButtonManager {
     // 「更多」直接挂在包含昵称的容器里说明头部结构再次变化，退回操作栏停靠
     if (!group || group === article || (nameAnchor && group.contains(nameAnchor))) return null
 
-    let leftmost: DOMRect = anchorRect
-    for (const control of group.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)) {
-      if (isOwnElement(control)) continue
-      const rect = control.getBoundingClientRect()
-      if (rect.width < 1 || rect.height < 1) continue
-      // 只看与锚点处于同一行的按钮
-      if (rect.bottom <= anchorRect.top || rect.top >= anchorRect.bottom) continue
-      if (rect.left < leftmost.left) leftmost = rect
-    }
+    const groupRect = group.getBoundingClientRect()
+    if (groupRect.width < 1 || groupRect.height < 1) return null
 
+    // 直接用整个按钮组的左边界：组里可能是 <button>、[role=button]，
+    // 也可能是按钮样式的 <a data-slot="xds-button">（例如「订阅」），
+    // 不能只按标签名去找最左控件，否则会漏掉订阅按钮而压住它。
     return {
-      left: leftmost.left - originLeft - BUTTON_SIZE - HEADER_GAP,
+      left: groupRect.left - originLeft - BUTTON_SIZE - HEADER_GAP,
       top: anchorRect.top - originTop + (anchorRect.height - BUTTON_SIZE) / 2,
     }
   }
