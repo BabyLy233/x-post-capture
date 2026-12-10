@@ -30,7 +30,12 @@ export interface CaptureGeometry {
   /** 目标推文在视口坐标系中的矩形 */
   viewportRect: Rect
   viewport: ViewportInfo
+  /** 推文所在区域的页面背景色，用于补齐截图留白 */
+  backgroundColor: string
 }
+
+/** 截图四周额外补充的留白（CSS px） */
+export const CAPTURE_PADDING_CSS = 16
 
 export interface Measurement {
   /** 目标推文在视口坐标系中的矩形 */

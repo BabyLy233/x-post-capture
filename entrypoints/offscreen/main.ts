@@ -41,25 +41,43 @@ function canvasToPng(canvas: HTMLCanvasElement): string {
   return canvas.toDataURL('image/png')
 }
 
-async function cropImage(dataUrl: string, viewportWidth: number, clipRect: Rect): Promise<string> {
+function fillBackground(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  backgroundColor: string,
+): void {
+  context.fillStyle = backgroundColor || '#ffffff'
+  context.fillRect(0, 0, width, height)
+}
+
+async function cropImage(
+  dataUrl: string,
+  viewportWidth: number,
+  clipRect: Rect,
+  paddingCss: number,
+  backgroundColor: string,
+): Promise<string> {
   const image = await decodeDataUrl(dataUrl)
   try {
     const scale = image.width / viewportWidth
     const sourceWidth = Math.max(1, Math.round(clipRect.width * scale))
     const sourceHeight = Math.max(1, Math.round(clipRect.height * scale))
-    const canvas = makeCanvas(sourceWidth, sourceHeight)
+    const padding = Math.max(0, Math.round(paddingCss * scale))
+    const canvas = makeCanvas(sourceWidth + padding * 2, sourceHeight + padding * 2)
     const context = canvas.getContext('2d')
     if (!context) throw new Error('无法创建 Canvas 上下文')
+    fillBackground(context, canvas.width, canvas.height, backgroundColor)
     context.drawImage(
       image.bitmap,
       clipRect.left * scale,
       clipRect.top * scale,
       clipRect.width * scale,
       clipRect.height * scale,
-      0,
-      0,
-      canvas.width,
-      canvas.height,
+      padding,
+      padding,
+      sourceWidth,
+      sourceHeight,
     )
     return canvasToPng(canvas)
   } finally {
@@ -71,17 +89,24 @@ async function stitchImage(
   targetWidthCss: number,
   targetHeightCss: number,
   segments: StitchSegment[],
+  paddingCss: number,
+  backgroundColor: string,
 ): Promise<string> {
   const firstSegment = segments[0]
   if (!firstSegment) throw new Error('没有可用于拼接的截图片段')
   const first = await decodeDataUrl(firstSegment.dataUrl)
   const scale = first.width / firstSegment.viewportWidth
   first.bitmap.close()
-  const canvas = makeCanvas(targetWidthCss * scale, targetHeightCss * scale)
+  const padding = Math.max(0, Math.round(paddingCss * scale))
+  const canvas = makeCanvas(
+    targetWidthCss * scale + padding * 2,
+    targetHeightCss * scale + padding * 2,
+  )
   const context = canvas.getContext('2d')
   if (!context) throw new Error('无法创建 Canvas 上下文')
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
+  fillBackground(context, canvas.width, canvas.height, backgroundColor)
 
   for (const segment of segments) {
     const image = await decodeDataUrl(segment.dataUrl)
@@ -93,8 +118,8 @@ async function stitchImage(
       const sourceWidth = segment.clipRect.width * segmentScale
       const sourceHeight = segment.clipRect.height * segmentScale
       // 目标画布以推文左上角为原点，这里才需要相对推文的偏移
-      const destinationX = (segment.clipRect.left - segment.targetRect.left) * scale
-      const destinationY = (segment.clipRect.top - segment.targetRect.top) * scale
+      const destinationX = padding + (segment.clipRect.left - segment.targetRect.left) * scale
+      const destinationY = padding + (segment.clipRect.top - segment.targetRect.top) * scale
       context.drawImage(
         image.bitmap,
         sourceX,
@@ -113,6 +138,28 @@ async function stitchImage(
   return canvasToPng(canvas)
 }
 
+/** 给 CDP 一次性截取的完整图片补上四周留白 */
+async function padImage(
+  dataUrl: string,
+  widthCss: number,
+  paddingCss: number,
+  backgroundColor: string,
+): Promise<string> {
+  const image = await decodeDataUrl(dataUrl)
+  try {
+    const scale = image.width / Math.max(1, widthCss)
+    const padding = Math.max(0, Math.round(paddingCss * scale))
+    const canvas = makeCanvas(image.width + padding * 2, image.height + padding * 2)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('无法创建 Canvas 上下文')
+    fillBackground(context, canvas.width, canvas.height, backgroundColor)
+    context.drawImage(image.bitmap, padding, padding)
+    return canvasToPng(canvas)
+  } finally {
+    image.bitmap.close()
+  }
+}
+
 async function handleMessage(
   message: OffscreenRequest,
 ): Promise<{ ok: boolean; dataUrl?: string; width?: number; height?: number; error?: string }> {
@@ -124,7 +171,13 @@ async function handleMessage(
       case 'XPC_OFFSCREEN_CROP':
         return {
           ok: true,
-          dataUrl: await cropImage(message.dataUrl, message.viewportWidth, message.clipRect),
+          dataUrl: await cropImage(
+            message.dataUrl,
+            message.viewportWidth,
+            message.clipRect,
+            message.paddingCss,
+            message.backgroundColor,
+          ),
         }
       case 'XPC_OFFSCREEN_STITCH':
         return {
@@ -133,6 +186,18 @@ async function handleMessage(
             message.targetWidthCss,
             message.targetHeightCss,
             message.segments,
+            message.paddingCss,
+            message.backgroundColor,
+          ),
+        }
+      case 'XPC_OFFSCREEN_PAD':
+        return {
+          ok: true,
+          dataUrl: await padImage(
+            message.dataUrl,
+            message.widthCss,
+            message.paddingCss,
+            message.backgroundColor,
           ),
         }
       default:

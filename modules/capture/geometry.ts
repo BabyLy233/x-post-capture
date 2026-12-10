@@ -1,6 +1,11 @@
 import type { CaptureGeometry, Measurement, Rect, StitchPlan, ViewportInfo } from '@/types/capture'
 
-import { findScrollContainer, isOwnElement } from '@/modules/tweet/tweet-detector'
+import {
+  TWEET_ACTION_LIKE_SELECTOR,
+  findScrollContainer,
+  isOwnElement,
+  queryOwned,
+} from '@/modules/tweet/tweet-detector'
 import { buildCaptureMetadata } from '@/modules/tweet/tweet-metadata'
 
 const MAX_STITCH_SEGMENTS = 30
@@ -13,6 +18,41 @@ export function rectFromDomRect(rect: DOMRect): Rect {
     width: rect.width,
     height: rect.height,
   }
+}
+
+/**
+ * 推文的可截取区域。
+ * 新版详情页把「发布你的回复」表单也放进了主推文的 <article> 里，
+ * 直接截 article 会把回复区带进来，因此底边裁到操作栏（点赞/分享那一行）。
+ */
+export function getTweetContentRect(article: HTMLElement): DOMRect {
+  const rect = article.getBoundingClientRect()
+  const like = queryOwned<HTMLElement>(article, TWEET_ACTION_LIKE_SELECTOR)[0]
+  const actionBar = like?.closest<HTMLElement>('[role="group"]')
+  if (!actionBar || actionBar.closest('article') !== article) return rect
+  const bottom = Math.min(rect.bottom, actionBar.getBoundingClientRect().bottom)
+  if (bottom <= rect.top + 1) return rect
+  return new DOMRect(rect.left, rect.top, rect.width, bottom - rect.top)
+}
+
+/** 推文所在层级的有效背景色，用于给输出图片补充留白 */
+export function getEffectiveBackgroundColor(element: HTMLElement): string {
+  let node: HTMLElement | null = element
+  while (node) {
+    const color = getComputedStyle(node).backgroundColor
+    if (isVisibleBackground(color)) return color
+    node = node.parentElement
+  }
+  return '#ffffff'
+}
+
+function isVisibleBackground(color: string): boolean {
+  if (!color || color === 'transparent') return false
+  const match = color.match(/^rgba?\(([^)]+)\)$/)
+  if (!match?.[1]) return true
+  const parts = match[1].split(',').map((part) => Number.parseFloat(part))
+  const alpha = parts[3] ?? 1
+  return alpha > 0
 }
 
 export function getViewportInfo(): ViewportInfo {
@@ -49,7 +89,7 @@ export function expandRect(rect: Rect, padding: number): Rect {
  * viewportRect 使用视口坐标，供 captureVisibleTab 裁切使用。
  */
 export function measureGeometry(article: HTMLElement): CaptureGeometry {
-  const rect = article.getBoundingClientRect()
+  const rect = getTweetContentRect(article)
   const viewport = getViewportInfo()
   return {
     metadata: buildCaptureMetadata(article),
@@ -61,6 +101,7 @@ export function measureGeometry(article: HTMLElement): CaptureGeometry {
       height: rect.height,
     },
     viewport,
+    backgroundColor: getEffectiveBackgroundColor(article),
   }
 }
 
@@ -151,7 +192,7 @@ export function buildStitchPlan(article: HTMLElement): {
   container: HTMLElement | null
 } {
   const context = getStitchContext(article)
-  const rect = article.getBoundingClientRect()
+  const rect = getTweetContentRect(article)
   const occlusion = getTopOcclusion(article)
   if (context.kind === 'window') {
     const targetTop = rect.top + window.scrollY
@@ -218,7 +259,7 @@ export function measureForCapture(
   article: HTMLElement,
   container: HTMLElement | null,
 ): Measurement {
-  const rect = article.getBoundingClientRect()
+  const rect = getTweetContentRect(article)
   const targetRect = rectFromDomRect(rect)
   const occlusion = getTopOcclusion(article)
   const viewportRect: Rect = {

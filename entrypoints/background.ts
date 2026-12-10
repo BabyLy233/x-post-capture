@@ -2,6 +2,7 @@ import { browser } from 'wxt/browser'
 
 import {
   CAPTURE_ERROR,
+  CAPTURE_PADDING_CSS,
   type CaptureErrorCode,
   type CaptureGeometry,
   type CaptureResult,
@@ -130,12 +131,12 @@ async function runCapture(tabId: number, settings: CaptureSettings): Promise<Cap
         if (settings.captureMode === 'auto' && !hasDebugger) {
           warnings.push('未获得 debugger 权限，使用滚动拼接。')
         }
-        dataUrl = await captureStitched(tabId, capture, warnings, false)
+        dataUrl = await captureStitched(tabId, capture, warnings, geometry.backgroundColor, false)
         modeUsed = 'stitched'
       }
     } else {
       // 滚动拼接模式刻意不使用 debugger，只依赖 captureVisibleTab
-      dataUrl = await captureStitched(tabId, capture, warnings, false)
+      dataUrl = await captureStitched(tabId, capture, warnings, geometry.backgroundColor, false)
       modeUsed = 'stitched'
     }
 
@@ -261,8 +262,10 @@ function validateCaptureSize(geometry: CaptureGeometry): void {
     throw new CaptureFailure(CAPTURE_ERROR.CAPTURE_FAILED, '目标推文尺寸无效，可能尚未渲染完成')
   }
   const dpr = Math.min(geometry.viewport.dpr || 1, 4)
-  const pixelWidth = width * dpr
-  const pixelHeight = height * dpr
+  const paddedWidth = width + CAPTURE_PADDING_CSS * 2
+  const paddedHeight = height + CAPTURE_PADDING_CSS * 2
+  const pixelWidth = paddedWidth * dpr
+  const pixelHeight = paddedHeight * dpr
   if (
     pixelWidth > MAX_CAPTURE_SIDE ||
     pixelHeight > MAX_CAPTURE_SIDE ||
@@ -367,13 +370,40 @@ async function captureWithCdp(
     if (!result?.data) {
       throw new CaptureFailure(CAPTURE_ERROR.CAPTURE_FAILED, 'CDP 未返回截图数据')
     }
-    return `data:image/png;base64,${result.data}`
+    return padCaptureImage(
+      `data:image/png;base64,${result.data}`,
+      current.pageRect.width,
+      current.backgroundColor,
+    )
   } catch (error) {
     if (error instanceof CaptureFailure || error instanceof CaptureCancelled) throw error
     throw new CaptureFailure(CAPTURE_ERROR.CAPTURE_FAILED, `CDP 截图失败：${errorMessage(error)}`)
   } finally {
     await detachDebugger(target)
   }
+}
+
+/** 给一次性截取的完整图片补上四周留白 */
+async function padCaptureImage(
+  dataUrl: string,
+  widthCss: number,
+  backgroundColor: string,
+): Promise<string> {
+  const response = (await sendToOffscreen({
+    target: 'offscreen',
+    type: 'XPC_OFFSCREEN_PAD',
+    dataUrl,
+    widthCss,
+    paddingCss: CAPTURE_PADDING_CSS,
+    backgroundColor,
+  })) as { ok?: boolean; dataUrl?: string; error?: string }
+  if (!response?.ok || !response.dataUrl) {
+    throw new CaptureFailure(
+      CAPTURE_ERROR.CAPTURE_FAILED,
+      `添加截图留白失败：${response?.error ?? '未知错误'}`,
+    )
+  }
+  return response.dataUrl
 }
 
 async function captureViewportViaCdp(
@@ -446,6 +476,8 @@ async function cropViewportImage(dataUrl: string, geometry: CaptureGeometry): Pr
     dataUrl,
     viewportWidth: viewport.width,
     clipRect: clip,
+    paddingCss: CAPTURE_PADDING_CSS,
+    backgroundColor: geometry.backgroundColor,
   })) as { ok?: boolean; dataUrl?: string; error?: string }
   if (!response?.ok || !response.dataUrl) {
     throw new CaptureFailure(
@@ -537,6 +569,7 @@ async function finishStitch(
   tabId: number,
   capture: ActiveCapture,
   segments: StitchSegment[],
+  backgroundColor: string,
 ): Promise<string> {
   ensureNotCancelled(capture)
   if (segments.length === 0) {
@@ -561,6 +594,8 @@ async function finishStitch(
     targetWidthCss,
     targetHeightCss,
     segments,
+    paddingCss: CAPTURE_PADDING_CSS,
+    backgroundColor,
   })) as { ok?: boolean; dataUrl?: string; error?: string }
   if (!response?.ok || !response.dataUrl) {
     throw new CaptureFailure(
@@ -575,6 +610,7 @@ async function captureStitchedViaCdp(
   tabId: number,
   capture: ActiveCapture,
   warnings: string[],
+  backgroundColor: string,
 ): Promise<string> {
   const segments: StitchSegment[] = []
   const target = await attachDebugger(tabId)
@@ -607,13 +643,14 @@ async function captureStitchedViaCdp(
     await restoreContentScroll(tabId)
     await detachDebugger(target)
   }
-  return finishStitch(tabId, capture, segments)
+  return finishStitch(tabId, capture, segments, backgroundColor)
 }
 
 async function captureStitchedViaTabs(
   tabId: number,
   capture: ActiveCapture,
   warnings: string[],
+  backgroundColor: string,
 ): Promise<string> {
   const plan = await fetchStitchPlan(tabId, warnings)
   const segments: StitchSegment[] = []
@@ -636,7 +673,7 @@ async function captureStitchedViaTabs(
   } finally {
     await restoreContentScroll(tabId)
   }
-  return finishStitch(tabId, capture, segments)
+  return finishStitch(tabId, capture, segments, backgroundColor)
 }
 
 /**
@@ -647,23 +684,24 @@ async function captureStitched(
   tabId: number,
   capture: ActiveCapture,
   warnings: string[],
+  backgroundColor: string,
   preferCdp = true,
 ): Promise<string> {
   if (preferCdp) {
     try {
-      return await captureStitchedViaCdp(tabId, capture, warnings)
+      return await captureStitchedViaCdp(tabId, capture, warnings, backgroundColor)
     } catch (error) {
       if (error instanceof CaptureCancelled || capture.cancelled) throw error
       warnings.push(`CDP 分段截图失败，尝试使用 captureVisibleTab：${errorMessage(error)}`)
     }
   }
   try {
-    return await captureStitchedViaTabs(tabId, capture, warnings)
+    return await captureStitchedViaTabs(tabId, capture, warnings, backgroundColor)
   } catch (error) {
     if (error instanceof CaptureCancelled || capture.cancelled) throw error
     // 页面导航后 activeTab 失效时自动改用 CDP，避免用户必须重新点击扩展图标
     warnings.push('当前页面未授予 activeTab，已自动改用 CDP 完成截图。')
-    return await captureStitchedViaCdp(tabId, capture, warnings)
+    return await captureStitchedViaCdp(tabId, capture, warnings, backgroundColor)
   }
 }
 

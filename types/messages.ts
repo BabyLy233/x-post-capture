@@ -123,6 +123,8 @@ export type OffscreenRequest =
       dataUrl: string
       viewportWidth: number
       clipRect: { left: number; top: number; width: number; height: number }
+      paddingCss: number
+      backgroundColor: string
     }
   | {
       target: 'offscreen'
@@ -130,6 +132,16 @@ export type OffscreenRequest =
       targetWidthCss: number
       targetHeightCss: number
       segments: StitchSegment[]
+      paddingCss: number
+      backgroundColor: string
+    }
+  | {
+      target: 'offscreen'
+      type: 'XPC_OFFSCREEN_PAD'
+      dataUrl: string
+      widthCss: number
+      paddingCss: number
+      backgroundColor: string
     }
 
 export interface OffscreenClipboardResponse {
