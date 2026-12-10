@@ -2,9 +2,10 @@ import { HoverButtonHost } from '@/components/hover-button-host'
 import {
   TWEET_ACTION_LIKE_SELECTOR,
   TWEET_HEADER_ANCHOR_SELECTOR,
-  TWEET_USER_NAME_SELECTOR,
+  findNameAnchor,
   isOwnElement,
   listTweets,
+  queryOwned,
 } from '@/modules/tweet/tweet-detector'
 
 const BUTTON_SIZE = 32
@@ -153,7 +154,7 @@ export class TweetButtonManager {
 
     // 首选 header 行按钮左侧；该位置被「关注」等按钮占用时（例如详情页主推文）
     // 会让开并停靠到操作栏末尾按钮右侧的空白处。
-    const anchor = article.querySelector<HTMLElement>(TWEET_HEADER_ANCHOR_SELECTOR)
+    const anchor = queryOwned<HTMLElement>(article, TWEET_HEADER_ANCHOR_SELECTOR)[0] ?? null
     if (anchor) {
       const headerSpot = this.headerSpot(article, anchor, originLeft, originTop)
       if (
@@ -183,14 +184,16 @@ export class TweetButtonManager {
   }
 
   private applySpot(host: HoverButtonHost, spot: DockSpot): void {
-    host.setPosition(Math.max(CARD_INSET, spot.top), Math.max(CARD_INSET, spot.left))
+    // 新版头部按钮自带 margin-top:-8px，会比卡片顶部更高；
+    // 允许 top 为负值，按钮才能和「更多」图标保持同一水平中心线。
+    host.setPosition(spot.top, Math.max(CARD_INSET, spot.left))
     host.setTheme(detectTheme())
   }
 
   /**
-   * header 行按钮组最左侧按钮（「关注」/「订阅」等）左边的空白。
-   * 例如详情页主推文那一行是 [关注][Grok][更多]，停靠在 Grok 左侧会压住关注按钮，
-   * 因此要找到整组按钮的最左端再向左让开。
+   * header 行右侧按钮组（「解释这个帖子」/「更多」/「关注」等）左边的空白。
+   * 「更多」按钮外面有一个独立的按钮组容器，取整组最左端再向左让开，
+   * 这样详情页主推文里可能出现的「关注」按钮也不会被压住。
    */
   private headerSpot(
     article: HTMLElement,
@@ -201,8 +204,13 @@ export class TweetButtonManager {
     const anchorRect = anchor.getBoundingClientRect()
     if (anchorRect.width < 1 || anchorRect.height < 1) return null
 
+    const group = anchor.parentElement
+    const nameAnchor = findNameAnchor(article)
+    // 「更多」直接挂在包含昵称的容器里说明头部结构再次变化，退回操作栏停靠
+    if (!group || group === article || (nameAnchor && group.contains(nameAnchor))) return null
+
     let leftmost: DOMRect = anchorRect
-    for (const control of article.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)) {
+    for (const control of group.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)) {
       if (isOwnElement(control)) continue
       const rect = control.getBoundingClientRect()
       if (rect.width < 1 || rect.height < 1) continue
@@ -218,7 +226,7 @@ export class TweetButtonManager {
   }
 
   private actionSpot(article: HTMLElement, originLeft: number, originTop: number): DockSpot | null {
-    const like = article.querySelector<HTMLElement>(TWEET_ACTION_LIKE_SELECTOR)
+    const like = queryOwned<HTMLElement>(article, TWEET_ACTION_LIKE_SELECTOR)[0]
     const group = like?.closest<HTMLElement>('[role="group"]')
     if (!group) return null
     const controls = group.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)
@@ -250,7 +258,7 @@ export class TweetButtonManager {
   ): boolean {
     const right = viewportLeft + BUTTON_SIZE
     const bottom = viewportTop + BUTTON_SIZE
-    for (const control of article.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)) {
+    for (const control of queryOwned<HTMLElement>(article, CONTROL_SELECTOR)) {
       if (isOwnElement(control)) continue
       const rect = control.getBoundingClientRect()
       if (rect.width < 1 || rect.height < 1) continue
@@ -307,15 +315,16 @@ export class TweetButtonManager {
 }
 
 /**
- * header 行中承载「名字 · 账号 · 时间」的弹性容器：
- * 找到名字与右侧按钮行（Grok / 更多）最近的公共祖先，再取它下面包含名字的那一支。
- * 给这一支加右内边距，就等于给悬浮按钮预留位置，且右侧按钮组不受影响。
+ * header 行中承载「名字 · 账号 · 时间」的容器：
+ * 找到昵称链接与右侧按钮行（Grok / 更多）最近的公共祖先，再取它下面包含昵称的那一支。
+ * 时间线的头部是昵称+时间同一行，详情页则是头像+昵称一列，两种结构都能落到
+ * 正确的分支上；给这一支加右内边距，就等于给悬浮按钮预留位置。
  */
 function findHeaderTextContainer(article: HTMLElement, anchor: HTMLElement): HTMLElement | null {
-  const userName = article.querySelector<HTMLElement>(TWEET_USER_NAME_SELECTOR)
+  const userName = findNameAnchor(article)
   if (!userName || userName.contains(anchor)) return null
 
-  let row = userName.parentElement
+  let row: HTMLElement | null = userName.parentElement
   while (row && row !== article && !row.contains(anchor)) row = row.parentElement
   // 名字与按钮不在同一个 header 容器里（如引用推文、特殊卡片）时不处理
   if (!row || row === article) return null

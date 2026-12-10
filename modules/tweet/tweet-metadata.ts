@@ -1,6 +1,13 @@
 import type { CaptureMetadata } from '@/types/capture'
 
-import { TWEET_TIME_SELECTOR, TWEET_USER_NAME_SELECTOR, getStatusId } from './tweet-detector'
+import {
+  STATUS_LINK_SELECTOR,
+  TWEET_TIME_SELECTOR,
+  findNameAnchor,
+  findTweetTextElement,
+  getStatusId,
+  queryOwned,
+} from './tweet-detector'
 
 export interface TweetMetadata {
   tweetId?: string
@@ -10,35 +17,42 @@ export interface TweetMetadata {
 
 export function extractTweetMetadata(article: HTMLElement): TweetMetadata {
   const tweetId = getStatusId(article)
-  const userNameBlock = article.querySelector(TWEET_USER_NAME_SELECTOR)
-  const nameAnchor =
-    userNameBlock?.querySelector<HTMLAnchorElement>('a[href^="/"]:not([href*="/status/"])') ??
-    userNameBlock?.querySelector<HTMLAnchorElement>('a[href^="/"]')
-  const displayName = readDisplayName(userNameBlock)
-  const author = readHandle(userNameBlock, nameAnchor ?? null)
+  const nameAnchor = findNameAnchor(article)
   return {
     tweetId,
-    author,
-    authorName: displayName,
+    author: readHandle(article, nameAnchor),
+    authorName: readDisplayName(nameAnchor),
   }
 }
 
-function readDisplayName(block: Element | null): string | undefined {
-  if (!block) return undefined
-  const span = block.querySelector<HTMLElement>('a[href^="/"] span')
-  const text = (span?.textContent ?? '').replace(/\s+/g, ' ').trim()
+function readDisplayName(anchor: HTMLAnchorElement | null): string | undefined {
+  const text = normalizeText(anchor?.textContent)
   return text || undefined
 }
 
-function readHandle(block: Element | null, anchor: HTMLAnchorElement | null): string | undefined {
-  if (!block) return undefined
-  const text = (block.textContent ?? '').replace(/\s+/g, ' ')
-  const handleMatch = text.match(/@[A-Za-z0-9_]{1,30}/)
-  if (handleMatch) return handleMatch[0].replace(/^@/, '')
-  const href = anchor?.getAttribute('href') ?? ''
-  const firstSegment = href.split('/').filter(Boolean)[0]
-  if (firstSegment) return firstSegment
+function readHandle(
+  article: HTMLElement,
+  nameAnchor: HTMLAnchorElement | null,
+): string | undefined {
+  // 昵称链接形如 /dotey，第一段就是账号
+  const href = nameAnchor?.getAttribute('href') ?? ''
+  const segment = href.split('/').filter(Boolean)[0]
+  if (segment) return segment
+
+  const statusLink = queryOwned<HTMLAnchorElement>(article, STATUS_LINK_SELECTOR)[0]
+  const statusAuthor = statusLink?.getAttribute('href')?.split('/').filter(Boolean)[0]
+  if (statusAuthor) return statusAuthor
+
+  // 兜底：头部里形如 @dotey 的文本
+  for (const anchor of queryOwned<HTMLAnchorElement>(article, 'a[href^="/"]')) {
+    const match = normalizeText(anchor.textContent).match(/^@([A-Za-z0-9_]{1,30})$/)
+    if (match?.[1]) return match[1]
+  }
   return undefined
+}
+
+function normalizeText(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim()
 }
 
 export function buildCaptureMetadata(article: HTMLElement): CaptureMetadata {
@@ -57,13 +71,12 @@ export function getTweetLabel(article: HTMLElement): string {
   if (info.author && info.authorName) return `${info.authorName} (@${info.author})`
   if (info.author) return `@${info.author}`
   if (info.authorName) return info.authorName
-  const text = (article.querySelector('[data-testid="tweetText"]')?.textContent ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const text = normalizeText(findTweetTextElement(article)?.textContent)
   return text.slice(0, 60) || '这条推文'
 }
 
 export function getTweetTimeISO(article: HTMLElement): string | undefined {
+  // 新版时间线不再渲染 <time>，仅详情页有完整日期文本；保留旧结构兜底
   const time = article.querySelector<HTMLTimeElement>(TWEET_TIME_SELECTOR)
   return time?.dateTime
 }
