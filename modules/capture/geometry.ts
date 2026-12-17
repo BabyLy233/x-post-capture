@@ -10,6 +10,8 @@ import {
 } from '@/modules/tweet/tweet-detector'
 import { buildCaptureMetadata } from '@/modules/tweet/tweet-metadata'
 
+import { compositeBackgroundColors, parseCssColor } from './background-color'
+
 const MAX_STITCH_SEGMENTS = 30
 const STITCH_OVERLAP = 24
 
@@ -57,24 +59,30 @@ export function getTweetContentRect(article: HTMLElement): DOMRect {
   return new DOMRect(left, top, right - left, bottom - top)
 }
 
-/** 推文所在层级的有效背景色，用于给输出图片补充留白 */
+/**
+ * 推文所在层级的有效背景色，用于给输出图片补充留白。
+ * 时间线里推文外层带鼠标悬停时才出现的半透明背景（如 rgba(0,0,0,0.03)），
+ * 直接拿它填充留白会得到近透明像素、在深色背景下显示为黑边，
+ * 因此要把祖先链的颜色逐层合成，直到遇见第一个不透明层为止。
+ */
 export function getEffectiveBackgroundColor(element: HTMLElement): string {
+  const colors: string[] = []
   let node: HTMLElement | null = element
   while (node) {
     const color = getComputedStyle(node).backgroundColor
-    if (isVisibleBackground(color)) return color
+    const parsed = parseCssColor(color)
+    if (parsed) {
+      if (parsed.a > 0) {
+        colors.push(color)
+        if (parsed.a >= 1) break
+      }
+    } else if (color && color !== 'transparent') {
+      // 无法解析的颜色格式（如未来的 CSS Color 4 表示）原样交给 Canvas 处理
+      return color
+    }
     node = node.parentElement
   }
-  return '#ffffff'
-}
-
-function isVisibleBackground(color: string): boolean {
-  if (!color || color === 'transparent') return false
-  const match = color.match(/^rgba?\(([^)]+)\)$/)
-  if (!match?.[1]) return true
-  const parts = match[1].split(',').map((part) => Number.parseFloat(part))
-  const alpha = parts[3] ?? 1
-  return alpha > 0
+  return compositeBackgroundColors(colors)
 }
 
 export function getViewportInfo(): ViewportInfo {
