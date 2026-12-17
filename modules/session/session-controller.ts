@@ -227,7 +227,14 @@ export class SessionController {
   }
 
   private resolveArticle(): HTMLElement | null {
-    if (this.selectedArticle?.isConnected) return this.selectedArticle
+    // X 的虚拟列表会把 DOM 节点复用给另一条推文；节点还连在页面上不代表
+    // 内容没变，身份和选中时不一致就不能继续用它，按 key 重新找
+    if (
+      this.selectedArticle?.isConnected &&
+      (!this.selectedKey || getTweetIdentity(this.selectedArticle).key === this.selectedKey)
+    ) {
+      return this.selectedArticle
+    }
     if (this.selectedKey) {
       const found = listTweets().find(
         (article) => getTweetIdentity(article).key === this.selectedKey,

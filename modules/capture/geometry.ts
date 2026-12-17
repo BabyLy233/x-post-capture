@@ -3,6 +3,7 @@ import type { CaptureGeometry, Measurement, Rect, StitchPlan, ViewportInfo } fro
 import {
   TWEET_ACTION_LIKE_SELECTOR,
   findScrollContainer,
+  getStatusId,
   isOwnElement,
   queryOwned,
 } from '@/modules/tweet/tweet-detector'
@@ -204,6 +205,7 @@ export function buildStitchPlan(article: HTMLElement): {
         kind: 'window',
         positions: planScrollPositions(targetTop, rect.height, maxScroll, occlusion, visibleHeight),
         maxScroll,
+        targetHeight: rect.height,
       },
     }
   }
@@ -227,6 +229,7 @@ export function buildStitchPlan(article: HTMLElement): {
         Math.max(1, visibleBottom - visibleTop),
       ),
       maxScroll,
+      targetHeight: rect.height,
     },
   }
 }
@@ -285,6 +288,7 @@ export function measureForCapture(
     targetRect,
     clipRect,
     viewport: getViewportInfo(),
+    statusId: getStatusId(article),
   }
 }
 

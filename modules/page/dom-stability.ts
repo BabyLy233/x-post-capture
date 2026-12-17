@@ -86,10 +86,39 @@ export async function waitForImages(root: ParentNode, timeoutMs = 2500): Promise
   await Promise.race([waiting, delay(timeoutMs)])
 }
 
+/**
+ * 等待推文内视频的首帧可渲染（readyState>=1），超时后放弃但不阻断流程。
+ * 视频默认懒加载，滚动拼接分段截图时若首帧未到会截到黑块。
+ */
+export async function waitForVideos(root: ParentNode, timeoutMs = 900): Promise<void> {
+  const videos = Array.from(root.querySelectorAll('video')).filter(
+    (video): video is HTMLVideoElement => video instanceof HTMLVideoElement && video.readyState < 1,
+  )
+  if (videos.length === 0) return
+  const waiting = Promise.all(
+    videos.map(
+      (video) =>
+        new Promise<void>((resolve) => {
+          const done = () => {
+            video.removeEventListener('loadeddata', done)
+            video.removeEventListener('canplay', done)
+            video.removeEventListener('error', done)
+            resolve()
+          }
+          video.addEventListener('loadeddata', done, { once: true })
+          video.addEventListener('canplay', done, { once: true })
+          video.addEventListener('error', done, { once: true })
+          if (video.readyState >= 1) done()
+        }),
+    ),
+  )
+  await Promise.race([waiting, delay(timeoutMs)])
+}
+
 /** 截图前统一的页面稳定检查 */
 export async function preparePageForCapture(root: Element): Promise<void> {
   await waitFrames(2)
-  await Promise.all([waitForFonts(), waitForImages(root)])
+  await Promise.all([waitForFonts(), waitForImages(root), waitForVideos(root)])
   await waitForDomStability(root)
   await waitFrames(1)
 }

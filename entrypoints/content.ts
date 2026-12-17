@@ -8,6 +8,7 @@ import {
   waitFrames,
   waitForDomStability,
   waitForImages,
+  waitForVideos,
 } from '@/modules/page/dom-stability'
 import {
   alignContainerForArticle,
@@ -151,6 +152,7 @@ async function handleContentMessage(
       if (article) {
         await Promise.all([
           waitForImages(article, 1000),
+          waitForVideos(article, 700),
           waitForDomStability(article, { quietMs: 120, maxWaitMs: 700 }),
         ])
         await waitFrames(2)

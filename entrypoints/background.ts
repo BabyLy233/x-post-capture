@@ -606,6 +606,46 @@ async function finishStitch(
   return response.dataUrl
 }
 
+/**
+ * 校验分段测量到的推文身份与首段一致。虚拟列表复用节点后若继续
+ * 截取会把另一条推文拼进来，此时中止整次拼接而不是输出错图。
+ */
+function verifySegmentIdentity(
+  measurement: Measurement,
+  expectedStatusId: string | undefined,
+): string | undefined {
+  if (!measurement.statusId) return expectedStatusId
+  if (expectedStatusId && expectedStatusId !== measurement.statusId) {
+    throw new CaptureFailure(
+      CAPTURE_ERROR.CAPTURE_FAILED,
+      '推文节点在截图期间发生变化，已中止拼接以避免截错内容，请重试',
+    )
+  }
+  return measurement.statusId
+}
+
+/** 分段没有覆盖完整推文高度时给出提示，避免成图底部被静默截断 */
+function warnIfStitchIncomplete(
+  plan: StitchPlan,
+  segments: StitchSegment[],
+  warnings: string[],
+): void {
+  const expected = plan.targetHeight
+  if (!expected || segments.length === 0) return
+  let covered = 0
+  for (const segment of segments) {
+    covered = Math.max(
+      covered,
+      segment.clipRect.top - segment.targetRect.top + segment.clipRect.height,
+    )
+  }
+  if (covered < expected - 1.5) {
+    warnings.push(
+      `推文底部超出当前可滚动范围，成图可能缺少底部约 ${Math.round(expected - covered)}px 内容`,
+    )
+  }
+}
+
 async function captureStitchedViaCdp(
   tabId: number,
   capture: ActiveCapture,
@@ -617,12 +657,14 @@ async function captureStitchedViaCdp(
   try {
     await waitForPageAfterAttach(tabId)
     const plan = await fetchStitchPlan(tabId, warnings)
+    let expectedStatusId: string | undefined
     for (let index = 0; index < plan.positions.length; index += 1) {
       ensureNotCancelled(capture)
       sendStatus(tabId, 'stitching', `正在截取第 ${index + 1}/${plan.positions.length} 段…`)
       await scrollContent(tabId, plan.kind, plan.positions[index]!)
       await settleFrame(tabId)
       const measurement = await fetchMeasurement(tabId)
+      expectedStatusId = verifySegmentIdentity(measurement, expectedStatusId)
       if (!measurement.clipRect) continue
       const shot = (await browser.debugger.sendCommand(target, 'Page.captureScreenshot', {
         format: 'png',
@@ -639,6 +681,7 @@ async function captureStitchedViaCdp(
         clipRect: measurement.clipRect,
       })
     }
+    warnIfStitchIncomplete(plan, segments, warnings)
   } finally {
     await restoreContentScroll(tabId)
     await detachDebugger(target)
@@ -654,6 +697,7 @@ async function captureStitchedViaTabs(
 ): Promise<string> {
   const plan = await fetchStitchPlan(tabId, warnings)
   const segments: StitchSegment[] = []
+  let expectedStatusId: string | undefined
   try {
     for (let index = 0; index < plan.positions.length; index += 1) {
       ensureNotCancelled(capture)
@@ -661,6 +705,7 @@ async function captureStitchedViaTabs(
       await scrollContent(tabId, plan.kind, plan.positions[index]!)
       await settleFrame(tabId)
       const measurement = await fetchMeasurement(tabId)
+      expectedStatusId = verifySegmentIdentity(measurement, expectedStatusId)
       if (!measurement.clipRect) continue
       const dataUrl = await captureVisibleTab(tabId)
       segments.push({
@@ -670,6 +715,7 @@ async function captureStitchedViaTabs(
         clipRect: measurement.clipRect,
       })
     }
+    warnIfStitchIncomplete(plan, segments, warnings)
   } finally {
     await restoreContentScroll(tabId)
   }
@@ -700,7 +746,7 @@ async function captureStitched(
   } catch (error) {
     if (error instanceof CaptureCancelled || capture.cancelled) throw error
     // 页面导航后 activeTab 失效时自动改用 CDP，避免用户必须重新点击扩展图标
-    warnings.push('当前页面未授予 activeTab，已自动改用 CDP 完成截图。')
+    warnings.push(`captureVisibleTab 失败（${errorMessage(error)}），已自动改用 CDP 完成截图。`)
     return await captureStitchedViaCdp(tabId, capture, warnings, backgroundColor)
   }
 }

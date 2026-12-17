@@ -43,6 +43,8 @@ export interface Measurement {
   /** 当前帧中目标可被截取的区域（视口坐标），为空表示不可见 */
   clipRect: Rect | null
   viewport: ViewportInfo
+  /** 测量时目标节点的推文 ID；虚拟列表复用节点后可据此发现截错了推文 */
+  statusId?: string
 }
 
 export interface StitchPlan {
@@ -50,6 +52,8 @@ export interface StitchPlan {
   /** 需要滚动到的位置序列（window 为 scrollY，element 为容器 scrollTop） */
   positions: number[]
   maxScroll: number
+  /** 目标内容总高度（CSS px），用于判断分段是否完整覆盖 */
+  targetHeight?: number
 }
 
 export interface StitchSegment {
