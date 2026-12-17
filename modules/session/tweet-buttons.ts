@@ -194,6 +194,10 @@ export class TweetButtonManager {
    * header 行右侧按钮组（「解释这个帖子」/「更多」/「关注」等）左边的空白。
    * 「更多」按钮外面有一个独立的按钮组容器，取整组最左端再向左让开，
    * 这样详情页主推文里可能出现的「关注」按钮也不会被压住。
+   * 经典版在「更多」按钮外面还有几层只包着它自己的容器（详情页的按钮组
+   * 要向上三四层才是包含「订阅」的那层），因此从父容器开始向上找到
+   * 真正包含其它头部按钮的容器；直到包含昵称的头部行还没有找到时，
+   * 停靠左缘保持在最贴身的父容器，与只包一层时的行为一致。
    */
   private headerSpot(
     article: HTMLElement,
@@ -204,13 +208,23 @@ export class TweetButtonManager {
     const anchorRect = anchor.getBoundingClientRect()
     if (anchorRect.width < 1 || anchorRect.height < 1) return null
 
-    const group = anchor.parentElement
+    const firstGroup = anchor.parentElement
     const nameAnchor = findNameAnchor(article)
     // 「更多」直接挂在包含昵称的容器里说明头部结构再次变化，退回操作栏停靠
-    if (!group || group === article || (nameAnchor && group.contains(nameAnchor))) return null
+    if (!firstGroup || firstGroup === article || (nameAnchor && firstGroup.contains(nameAnchor)))
+      return null
+    let group: HTMLElement = firstGroup
 
-    const groupRect = group.getBoundingClientRect()
+    let groupRect = group.getBoundingClientRect()
     if (groupRect.width < 1 || groupRect.height < 1) return null
+    while (!containsOtherControl(group, anchor)) {
+      const parent = group.parentElement
+      if (!parent || parent === article || (nameAnchor && parent.contains(nameAnchor))) break
+      group = parent
+      const parentRect = group.getBoundingClientRect()
+      if (parentRect.width < 1 || parentRect.height < 1) break
+      groupRect = parentRect
+    }
 
     // 直接用整个按钮组的左边界：组里可能是 <button>、[role=button]，
     // 也可能是按钮样式的 <a data-slot="xds-button">（例如「订阅」），
@@ -308,6 +322,16 @@ export class TweetButtonManager {
       article.style.removeProperty('position')
     }
   }
+}
+
+/** 容器里是否还有锚点按钮之外的、真实渲染出来的控件（如「订阅」） */
+function containsOtherControl(container: HTMLElement, anchor: HTMLElement): boolean {
+  for (const control of container.querySelectorAll<HTMLElement>(CONTROL_SELECTOR)) {
+    if (control === anchor || isOwnElement(control)) continue
+    const rect = control.getBoundingClientRect()
+    if (rect.width > 1 && rect.height > 1) return true
+  }
+  return false
 }
 
 /**

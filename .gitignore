@@ -9,6 +9,8 @@ lerna-debug.log*
 
 node_modules
 .output
+# agent-browser 导出的登录态（含明文 token，禁止入库）
+my-auth.json
 stats.html
 stats-*.json
 .wxt

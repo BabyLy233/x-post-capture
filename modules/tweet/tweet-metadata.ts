@@ -76,7 +76,8 @@ export function getTweetLabel(article: HTMLElement): string {
 }
 
 export function getTweetTimeISO(article: HTMLElement): string | undefined {
-  // 新版时间线不再渲染 <time>，仅详情页有完整日期文本；保留旧结构兜底
-  const time = article.querySelector<HTMLTimeElement>(TWEET_TIME_SELECTOR)
+  // 新版时间线不再渲染 <time>，仅详情页有完整日期文本；保留旧结构兜底。
+  // 必须只看主推文自己的时间，引用推文里的时间不能算进来。
+  const time = queryOwned<HTMLTimeElement>(article, TWEET_TIME_SELECTOR)[0]
   return time?.dateTime
 }
