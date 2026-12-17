@@ -96,6 +96,64 @@ export function listTweets(root: ParentNode = document): HTMLElement[] {
 }
 
 /**
+ * 向上收集与目标推文连线的祖先推文（根在前，不含目标本身）。
+ * 详情页里回复与父帖之间画着竖线，截回复时需要把这条线上的祖先一并带上。
+ * 最多向上追 10 层，避免异常 DOM 导致死循环。
+ */
+export function findThreadAncestors(article: HTMLElement): HTMLElement[] {
+  const tweets = listTweets()
+  if (!tweets.includes(article)) return []
+  const chain: HTMLElement[] = []
+  let current = article
+  for (let depth = 0; depth < 10; depth += 1) {
+    const parent = findThreadParent(current, tweets)
+    if (!parent) break
+    chain.unshift(parent)
+    current = parent
+  }
+  return chain
+}
+
+function findThreadParent(article: HTMLElement, tweets: HTMLElement[]): HTMLElement | null {
+  // 1) 头部里显式指向另一条推文的状态链接（正文内的链接与引用推文的链接不算）
+  const ownId = getStatusId(article)
+  const textRoots = queryOwned<HTMLElement>(article, TWEET_TEXT_SELECTOR)
+  for (const anchor of queryOwned<HTMLAnchorElement>(article, STATUS_LINK_SELECTOR)) {
+    if (textRoots.some((text) => text.contains(anchor))) continue
+    const id = anchor.getAttribute('href')?.match(/\/status(?:es)?\/(\d+)/)?.[1]
+    if (!id || id === ownId) continue
+    const parent = tweets.find((candidate) => getStatusId(candidate) === id)
+    if (parent && tweets.indexOf(parent) < tweets.indexOf(article)) return parent
+  }
+  // 2) 连线 + DOM 顺序：紧邻上一条的卡片里有向下连线时，它就是当前推文的父帖
+  const index = tweets.indexOf(article)
+  if (index <= 0) return null
+  const previous = tweets[index - 1]
+  return previous && hasDownwardThreadLine(previous) ? previous : null
+}
+
+/**
+ * 卡片头像列里是否有从头像下方一直画到卡片底部的向下连线。
+ * 这是 X 详情页中「下一条是本条回复」的唯一标记：线宽 2px、位于头像列
+ * （左起 80px 内）、下缘抵达卡片底部；顶部的向上连线段不在本条卡片里。
+ */
+function hasDownwardThreadLine(article: HTMLElement): boolean {
+  const articleRect = article.getBoundingClientRect()
+  if (articleRect.width < 1) return false
+  const root = article.closest('[data-testid="cellInnerDiv"]') ?? article
+  for (const element of root.querySelectorAll('*')) {
+    const rect = element.getBoundingClientRect()
+    if (rect.width < 1 || rect.width > 3 || rect.height < 40) continue
+    const relLeft = rect.left - articleRect.left
+    if (relLeft < 0 || relLeft > 80) continue
+    if (rect.top - articleRect.top < 30) continue
+    if (rect.bottom < articleRect.bottom - 4) continue
+    return true
+  }
+  return false
+}
+
+/**
  * 作者显示名所在的链接。
  * 头部里指向 /{author} 的链接有两个：头像链接（只有图片）与昵称链接（有文本），
  * 取第一个带文本且不以 @ 开头的，即可同时兼容时间线与详情页的两种头部排版。

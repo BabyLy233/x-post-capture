@@ -1,3 +1,4 @@
+import { getTweetContentRect } from '@/modules/capture/geometry'
 import { findScrollContainer } from '@/modules/tweet/tweet-detector'
 
 import { nextFrame, waitFrames } from './dom-stability'
@@ -73,12 +74,13 @@ export function alignContainerForArticle(article: HTMLElement): {
 } {
   const container = findScrollContainer(article)
   if (!container) return { container: null, clipped: false }
-  const articleRect = article.getBoundingClientRect()
+  // 按实际截取范围对齐（含连线祖先时是整段链的高度），而不是单条推文
+  const targetRect = getTweetContentRect(article)
   const containerRect = container.getBoundingClientRect()
   const visibleHeight = container.clientHeight
-  const canFit = articleRect.height <= visibleHeight + 1
+  const canFit = targetRect.height <= visibleHeight + 1
   const currentTop = container.scrollTop
-  const desiredTop = currentTop + (articleRect.top - containerRect.top) - 8
+  const desiredTop = currentTop + (targetRect.top - containerRect.top) - 8
   const maxTop = Math.max(0, container.scrollHeight - container.clientHeight)
   container.scrollTop = Math.max(0, Math.min(desiredTop, maxTop))
   return { container, clipped: !canFit }

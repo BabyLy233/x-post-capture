@@ -3,6 +3,7 @@ import type { CaptureGeometry, Measurement, Rect, StitchPlan, ViewportInfo } fro
 import {
   TWEET_ACTION_LIKE_SELECTOR,
   findScrollContainer,
+  findThreadAncestors,
   getStatusId,
   isOwnElement,
   queryOwned,
@@ -25,15 +26,35 @@ export function rectFromDomRect(rect: DOMRect): Rect {
  * 推文的可截取区域。
  * 新版详情页把「发布你的回复」表单也放进了主推文的 <article> 里，
  * 直接截 article 会把回复区带进来，因此底边裁到操作栏（点赞/分享那一行）。
+ * 目标是详情页里与父帖连线的回复时，顶边扩展到整条祖先链根帖的顶部，
+ * 让截图能看到回复所回的那条推文；无连线祖先时保持原来的单条裁切。
  */
 export function getTweetContentRect(article: HTMLElement): DOMRect {
   const rect = article.getBoundingClientRect()
   const like = queryOwned<HTMLElement>(article, TWEET_ACTION_LIKE_SELECTOR)[0]
   const actionBar = like?.closest<HTMLElement>('[role="group"]')
-  if (!actionBar || actionBar.closest('article') !== article) return rect
-  const bottom = Math.min(rect.bottom, actionBar.getBoundingClientRect().bottom)
-  if (bottom <= rect.top + 1) return rect
-  return new DOMRect(rect.left, rect.top, rect.width, bottom - rect.top)
+  let bottom = rect.bottom
+  if (actionBar && actionBar.closest('article') === article) {
+    const cropped = Math.min(rect.bottom, actionBar.getBoundingClientRect().bottom)
+    if (cropped > rect.top + 1) bottom = cropped
+  }
+  const ancestors = findThreadAncestors(article)
+  if (ancestors.length === 0) {
+    return bottom === rect.bottom
+      ? rect
+      : new DOMRect(rect.left, rect.top, rect.width, bottom - rect.top)
+  }
+  let left = rect.left
+  let right = rect.right
+  let top = rect.top
+  for (const ancestor of ancestors) {
+    const ancestorRect = ancestor.getBoundingClientRect()
+    if (ancestorRect.width < 1) continue
+    left = Math.min(left, ancestorRect.left)
+    right = Math.max(right, ancestorRect.right)
+    top = Math.min(top, ancestorRect.top)
+  }
+  return new DOMRect(left, top, right - left, bottom - top)
 }
 
 /** 推文所在层级的有效背景色，用于给输出图片补充留白 */
