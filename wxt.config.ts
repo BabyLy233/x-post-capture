@@ -8,7 +8,7 @@ export default defineConfig({
   manifest: {
     name: 'X Post Capture',
     description: '按浏览器真实渲染结果截取 X（Twitter）推文，支持复制 PNG 到剪贴板与下载到本地。',
-    version: '0.1.0',
+    // version 不在此写死，默认取 package.json 的版本，发布时只改一处
     // debugger 不能声明为可选权限（见 Chrome permissions API 文档），
     // 因此将其作为安装时权限；content script 需要 X 域名的 host 权限。
     permissions: ['storage', 'activeTab', 'offscreen', 'clipboardWrite', 'debugger'],
