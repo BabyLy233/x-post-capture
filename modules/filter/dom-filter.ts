@@ -39,6 +39,9 @@ export function applyMask(
   }
   if (hideMode === 'remove-space') {
     element.style.setProperty('display', 'none', 'important')
+  } else if (hideMode === 'blur') {
+    // 只模糊文字本身、保留布局占位；原样式已快照，恢复时整体还原
+    element.style.setProperty('filter', 'blur(8px)', 'important')
   } else {
     element.style.setProperty('visibility', 'hidden', 'important')
   }

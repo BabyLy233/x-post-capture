@@ -29,6 +29,10 @@ export function normalizeSettings(raw: unknown): CaptureSettings {
       typeof value.openToolbarOnClick === 'boolean'
         ? value.openToolbarOnClick
         : DEFAULT_SETTINGS.openToolbarOnClick,
+    blurNamesAndIds:
+      typeof value.blurNamesAndIds === 'boolean'
+        ? value.blurNamesAndIds
+        : DEFAULT_SETTINGS.blurNamesAndIds,
   }
 }
 
@@ -54,7 +58,12 @@ export function normalizeRule(raw: unknown): DomFilterRule | null {
     name: typeof value.name === 'string' && value.name.trim() ? value.name : value.selector,
     selector: value.selector,
     enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
-    hideMode: value.hideMode === 'keep-space' ? 'keep-space' : 'remove-space',
+    hideMode:
+      value.hideMode === 'keep-space'
+        ? 'keep-space'
+        : value.hideMode === 'blur'
+          ? 'blur'
+          : 'remove-space',
     createdAt: typeof value.createdAt === 'number' ? value.createdAt : Date.now(),
   }
 }

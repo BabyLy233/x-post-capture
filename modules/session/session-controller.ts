@@ -21,7 +21,7 @@ import {
   type ScrollSnapshot,
 } from '@/modules/page/scroll-manager'
 import { getTweetIdentity, listTweets } from '@/modules/tweet/tweet-detector'
-import { getTweetLabel } from '@/modules/tweet/tweet-metadata'
+import { findIdentityElementsToBlur, getTweetLabel } from '@/modules/tweet/tweet-metadata'
 import { DEFAULT_SETTINGS } from '@/types/settings'
 import { TweetButtonManager } from '@/modules/session/tweet-buttons'
 
@@ -338,6 +338,13 @@ export class SessionController {
       const rules = await loadRules()
       const records = applyRulesToTweet(article, rules)
       records.push(...applyBuiltinFilters(article))
+      if (this.settings.blurNamesAndIds) {
+        for (const element of findIdentityElementsToBlur(article)) {
+          if (this.masks.some((record) => record.element === element)) continue
+          if (records.some((record) => record.element === element)) continue
+          records.push(applyMask(element, 'blur', 'rule'))
+        }
+      }
       this.masks.push(...records)
       this.syncMasks()
     } catch {

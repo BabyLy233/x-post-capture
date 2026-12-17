@@ -1,6 +1,6 @@
 export type CaptureMode = 'auto' | 'cdp' | 'stitched' | 'viewport'
 
-export type HideMode = 'remove-space' | 'keep-space'
+export type HideMode = 'remove-space' | 'keep-space' | 'blur'
 
 export interface CaptureSettings {
   version: 1
@@ -9,6 +9,8 @@ export interface CaptureSettings {
   downloadToLocal: boolean
   /** 点击推文按钮时直接打开工具栏（用于屏蔽元素），而不是立即截图 */
   openToolbarOnClick: boolean
+  /** 截图时模糊推文中的名称与 ID（作者、引用作者、转帖者与 @提及） */
+  blurNamesAndIds: boolean
 }
 
 export interface DomFilterRule {
@@ -26,6 +28,7 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   copyToClipboard: true,
   downloadToLocal: false,
   openToolbarOnClick: false,
+  blurNamesAndIds: false,
 }
 
 export const CAPTURE_MODES: Array<{

@@ -207,6 +207,17 @@ export default function App() {
             <small>保存 PNG 到浏览器默认下载目录</small>
           </span>
         </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={settings.blurNamesAndIds}
+            onChange={(event) => updateSettings({ blurNamesAndIds: event.target.checked })}
+          />
+          <span>
+            模糊名称与ID
+            <small>截图时模糊作者、引用作者与 @提及，保留布局不改变排版</small>
+          </span>
+        </label>
         {!hasOutput && <p className="warning">至少需要启用一种输出方式，否则截图按钮将被禁用。</p>}
       </section>
 

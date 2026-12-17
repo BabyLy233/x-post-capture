@@ -2,8 +2,10 @@ import type { CaptureMetadata } from '@/types/capture'
 
 import {
   STATUS_LINK_SELECTOR,
+  TWEET_TEXT_SELECTOR,
   TWEET_TIME_SELECTOR,
   findNameAnchor,
+  findThreadAncestors,
   findTweetTextElement,
   getStatusId,
   queryOwned,
@@ -80,4 +82,130 @@ export function getTweetTimeISO(article: HTMLElement): string | undefined {
   // 必须只看主推文自己的时间，引用推文里的时间不能算进来。
   const time = queryOwned<HTMLTimeElement>(article, TWEET_TIME_SELECTOR)[0]
   return time?.dateTime
+}
+
+/**
+ * 需要打码的名称与 ID 元素：主推文与引用推文的作者昵称和 @账号、
+ * 转帖者名称、正文里的 @提及链接。头像不在打码范围内。
+ * 截回复时裁切会带上连线祖先，祖先卡片里的名称与 ID 同样要打码。
+ */
+export function findIdentityElementsToBlur(article: HTMLElement): HTMLElement[] {
+  const found = new Set<HTMLElement>()
+  const add = (el: Element | null | undefined) => {
+    if (el instanceof HTMLElement && el !== article) found.add(el)
+  }
+  const addAuthorOf = (root: HTMLElement) => {
+    const nameAnchor = findNameAnchor(root)
+    add(nameAnchor)
+    const author = extractTweetMetadata(root).author
+    if (author) {
+      for (const anchor of queryOwned<HTMLAnchorElement>(root, 'a[href^="/"]')) {
+        if ((anchor.getAttribute('href') ?? '').replace(/\/+$/, '') !== `/${author}`) continue
+        if (normalizeText(anchor.textContent).startsWith('@')) add(anchor)
+      }
+    }
+    // 没有真实链接时（如引用推文只有文本节点），按 User-Name 里的文本叶子定位
+    if (!nameAnchor) {
+      const userName = root.querySelector<HTMLElement>('[data-testid="User-Name"]')
+      if (userName) addUserNameLeaves(userName, add)
+    }
+  }
+  const addMentionsIn = (textRoot: HTMLElement) => {
+    for (const anchor of textRoot.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (!isProfilePath(anchor)) continue
+      if (/^@[\w]+$/.test(normalizeText(anchor.textContent))) add(anchor)
+    }
+    // 无真实链接的构建里提及是纯文本 span，按叶子文本匹配
+    for (const span of textRoot.querySelectorAll<HTMLSpanElement>('span')) {
+      if (span.children.length > 0) continue
+      if (/^@[\w]{1,30}$/.test(span.textContent.trim())) add(span)
+    }
+  }
+
+  const collect = (rootArticle: HTMLElement) => {
+    addAuthorOf(rootArticle)
+
+    // 转帖者名称：经典版是卡片内的社交上下文区域，找不到时按文案兜底
+    const social = rootArticle.querySelector<HTMLElement>('[data-testid="socialContext"]')
+    if (social) {
+      add(social)
+    } else {
+      add(
+        queryOwned<HTMLAnchorElement>(rootArticle, 'a[href^="/"]').find((anchor) =>
+          /已转帖|retweeted/i.test(normalizeText(anchor.textContent)),
+        ),
+      )
+    }
+
+    // 引用推文（新版）：嵌套在卡片里的 article
+    for (const nested of rootArticle.querySelectorAll<HTMLElement>('article')) {
+      addAuthorOf(nested)
+      for (const text of queryOwned<HTMLElement>(nested, TWEET_TEXT_SELECTOR)) addMentionsIn(text)
+    }
+    // 引用推文（经典版）：卡片内的 div[role="link"] 容器（判定标准与 queryOwned 一致）
+    for (const container of rootArticle.querySelectorAll<HTMLElement>('div[role="link"]')) {
+      if (!container.querySelector('[data-testid="tweetText"]')) continue
+      addQuoteIdentities(container, add)
+      for (const text of container.querySelectorAll<HTMLElement>('[data-testid="tweetText"]')) {
+        addMentionsIn(text)
+      }
+    }
+
+    // 本条推文正文里的 @提及
+    for (const text of queryOwned<HTMLElement>(rootArticle, TWEET_TEXT_SELECTOR)) {
+      addMentionsIn(text)
+    }
+  }
+
+  for (const rootArticle of [article, ...findThreadAncestors(article)]) collect(rootArticle)
+
+  return [...found]
+}
+
+/**
+ * 经典版引用容器里的作者昵称与 @账号。
+ * 这个构建的引用作者没有真实链接（只有 User-Name 里的文本节点），
+ * 优先按文本叶子定位，找不到 User-Name 时才退回按链接匹配。
+ */
+function addQuoteIdentities(
+  container: HTMLElement,
+  add: (el: Element | null | undefined) => void,
+): void {
+  if (container.querySelectorAll('[data-testid="tweetText"]').length === 1) {
+    const userName = container.querySelector<HTMLElement>('[data-testid="User-Name"]')
+    if (userName && addUserNameLeaves(userName, add)) return
+  }
+  for (const anchor of container.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (!isProfilePath(anchor)) continue
+    if (normalizeText(anchor.textContent)) add(anchor)
+  }
+}
+
+/** User-Name 里承载昵称与 @账号的文本叶子（时间链接内的文本不算） */
+function addUserNameLeaves(
+  userName: HTMLElement,
+  add: (el: Element | null | undefined) => void,
+): boolean {
+  const leaves = Array.from(userName.querySelectorAll<HTMLSpanElement>('span')).filter(
+    (span) =>
+      span.children.length === 0 &&
+      Boolean(span.textContent.trim()) &&
+      !span.closest('a[href*="/status/"]'),
+  )
+  if (leaves.length === 0) return false
+  for (const leaf of leaves) add(leaf)
+  return true
+}
+
+/**
+ * 链接是否指向某个账号主页（/{handle}）。引用推文里的链接是绝对地址
+ * （https://x.com/{handle}），主推文里是相对路径，两种都认需按解析
+ * 后的 pathname 判断，不能只看 href 属性原文。
+ */
+function isProfilePath(anchor: HTMLAnchorElement): boolean {
+  try {
+    return /^\/[^/]+\/?$/.test(new URL(anchor.href).pathname)
+  } catch {
+    return false
+  }
 }
