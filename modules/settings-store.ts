@@ -33,6 +33,13 @@ export function normalizeSettings(raw: unknown): CaptureSettings {
       typeof value.blurNamesAndIds === 'boolean'
         ? value.blurNamesAndIds
         : DEFAULT_SETTINGS.blurNamesAndIds,
+    // 兼容旧字段 hideViewsBookmarkShare（改名前的本地开发版已存值不丢）
+    hideGrokBookmarkShare:
+      typeof value.hideGrokBookmarkShare === 'boolean'
+        ? value.hideGrokBookmarkShare
+        : typeof value.hideViewsBookmarkShare === 'boolean'
+          ? value.hideViewsBookmarkShare
+          : DEFAULT_SETTINGS.hideGrokBookmarkShare,
   }
 }
 

@@ -218,6 +218,17 @@ export default function App() {
             <small>截图时模糊作者、引用作者与 @提及，保留布局不改变排版</small>
           </span>
         </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={settings.hideGrokBookmarkShare}
+            onChange={(event) => updateSettings({ hideGrokBookmarkShare: event.target.checked })}
+          />
+          <span>
+            隐藏 Grok/收藏/分享按钮
+            <small>截图时隐藏操作栏右下角的 Grok、收藏与分享按钮</small>
+          </span>
+        </label>
         {!hasOutput && <p className="warning">至少需要启用一种输出方式，否则截图按钮将被禁用。</p>}
       </section>
 

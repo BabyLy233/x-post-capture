@@ -11,6 +11,8 @@ export interface CaptureSettings {
   openToolbarOnClick: boolean
   /** 截图时模糊推文中的名称与 ID（作者、引用作者、转帖者与 @提及） */
   blurNamesAndIds: boolean
+  /** 截图时隐藏操作栏右下角的 Grok、收藏与分享按钮 */
+  hideGrokBookmarkShare: boolean
 }
 
 export interface DomFilterRule {
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   downloadToLocal: false,
   openToolbarOnClick: false,
   blurNamesAndIds: false,
+  hideGrokBookmarkShare: false,
 }
 
 export const CAPTURE_MODES: Array<{

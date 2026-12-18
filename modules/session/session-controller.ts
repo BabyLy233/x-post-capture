@@ -14,7 +14,10 @@ import {
   type MaskRecord,
 } from '@/modules/filter/dom-filter'
 import { ElementPicker } from '@/modules/filter/element-picker'
-import { preparePageForCapture } from '@/modules/page/dom-stability'
+import {
+  preparePageForCapture,
+  suppressTranslucentAncestorBackgrounds,
+} from '@/modules/page/dom-stability'
 import {
   captureScrollSnapshot,
   restoreScrollSnapshot,
@@ -83,6 +86,8 @@ export class SessionController {
   private selectedArticle: HTMLElement | null = null
   private selectedKey: string | null = null
   private masks: MaskRecord[] = []
+  /** 截图期间临时透明化的半透明背景记录，截图结束时还原 */
+  private hoverSuppression: MaskRecord[] = []
   private savedSnapshot: ScrollSnapshot | null = null
   private geometrySnapshot: ScrollSnapshot | null = null
   private toastTimer: number | null = null
@@ -337,7 +342,7 @@ export class SessionController {
       this.masks = this.masks.filter((record) => record.source === 'manual')
       const rules = await loadRules()
       const records = applyRulesToTweet(article, rules)
-      records.push(...applyBuiltinFilters(article))
+      records.push(...applyBuiltinFilters(article, this.settings.hideGrokBookmarkShare))
       if (this.settings.blurNamesAndIds) {
         for (const element of findIdentityElementsToBlur(article)) {
           if (this.masks.some((record) => record.element === element)) continue
@@ -385,7 +390,6 @@ export class SessionController {
 
     if (article !== this.selectedArticle) {
       this.selectedArticle = article
-      await this.applySavedRules()
     }
 
     this.picker.exit()
@@ -407,7 +411,14 @@ export class SessionController {
     document.addEventListener('keydown', handleCancelKey, true)
 
     try {
+      // 截图前重新应用过滤规则：选中后 X 可能已重新渲染并替换推文内的节点，
+      // 选中时打在旧节点上的掩码会随之失效，在截图这一刻重打才可靠。
+      // applySavedRules 会先还原规则类掩码再重新应用，手动掩码保留。
+      await this.applySavedRules()
+      article = this.resolveArticle() ?? article
       await preparePageForCapture(article)
+      // 去掉悬停半透明背景再测量与截图，避免留白与内底色在悬停状态变化时出现接缝
+      this.hoverSuppression = suppressTranslucentAncestorBackgrounds(article)
       article = this.resolveArticle() ?? article
       this.set({ stage: 'capturing', statusText: STAGE_LABELS.capturing })
       const result = (await browser.runtime.sendMessage({
@@ -509,6 +520,8 @@ export class SessionController {
       this.savedSnapshot = null
     }
     this.restoreGeometrySnapshot()
+    restoreAllMasks(this.hoverSuppression)
+    this.hoverSuppression = []
     this.clearMasks()
   }
 
