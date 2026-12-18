@@ -1,46 +1,43 @@
 import { describe, expect, it } from 'vitest'
 
-import { compositeBackgroundColors, parseCssColor } from './background-color'
+import { firstOpaqueBackgroundColor, parseCssColor } from './background-color'
 
-describe('compositeBackgroundColors', () => {
-  it('合成时间线悬停色与白色页面背景，得到不透明留白色', () => {
-    // rgba(0,0,0,0.03) 覆盖在 rgb(255,255,255) 上：255 * 0.97 = 247.35 -> 247
+describe('firstOpaqueBackgroundColor', () => {
+  it('跳过时间线悬停半透明色，取下层不透明页面背景', () => {
+    // 测量时鼠标在推文上触发 rgba(0,0,0,0.03)，但截图渲染时悬停可能已消失，
+    // 把它算进留白会得到 247 灰边配 255 白底的接缝，应直接取页面白色
     expect(
-      compositeBackgroundColors(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.03)', 'rgb(255, 255, 255)']),
-    ).toBe('rgb(247, 247, 247)')
+      firstOpaqueBackgroundColor(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.03)', 'rgb(255, 255, 255)']),
+    ).toBe('rgb(255, 255, 255)')
   })
 
-  it('只有不透明层时直接返回该颜色', () => {
-    expect(compositeBackgroundColors(['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)'])).toBe(
-      'rgb(255, 255, 255)',
+  it('深色模式跳过半透明悬停色取黑色页面背景', () => {
+    expect(firstOpaqueBackgroundColor(['rgba(217, 217, 217, 0.03)', 'rgb(0, 0, 0)'])).toBe(
+      'rgb(0, 0, 0)',
     )
   })
 
-  it('合成深色模式下的悬停色', () => {
-    // rgba(217,217,217,0.03) 覆盖在 rgb(0,0,0) 上：217 * 0.03 = 6.51 -> 7
-    expect(compositeBackgroundColors(['rgba(217, 217, 217, 0.03)', 'rgb(0, 0, 0)'])).toBe(
-      'rgb(7, 7, 7)',
-    )
-  })
-
-  it('多层半透明颜色按从下往上的顺序合成', () => {
-    // 蓝 50% 覆盖白 -> (127.5, 127.5, 255)，再红 50% 覆盖 -> (191.25, 63.75, 127.5)
+  it('多层半透明颜色全部跳过，取第一个不透明层', () => {
     expect(
-      compositeBackgroundColors([
+      firstOpaqueBackgroundColor([
         'rgba(255, 0, 0, 0.5)',
         'rgba(0, 0, 255, 0.5)',
         'rgb(255, 255, 255)',
       ]),
-    ).toBe('rgb(191, 64, 128)')
+    ).toBe('rgb(255, 255, 255)')
   })
 
-  it('没有任何颜色时以白色兜底', () => {
-    expect(compositeBackgroundColors([])).toBe('rgb(255, 255, 255)')
-    expect(compositeBackgroundColors(['rgba(0, 0, 0, 0)'])).toBe('rgb(255, 255, 255)')
+  it('不透明层直接返回其颜色', () => {
+    expect(firstOpaqueBackgroundColor(['rgb(21, 32, 43)'])).toBe('rgb(21, 32, 43)')
+    expect(firstOpaqueBackgroundColor(['rgba(0, 0, 0, 0)', 'rgb(255, 255, 255)'])).toBe(
+      'rgb(255, 255, 255)',
+    )
   })
 
-  it('只有半透明层时合成到白色上', () => {
-    expect(compositeBackgroundColors(['rgba(0, 0, 0, 0.03)'])).toBe('rgb(247, 247, 247)')
+  it('没有任何不透明层时以白色兜底', () => {
+    expect(firstOpaqueBackgroundColor([])).toBe('rgb(255, 255, 255)')
+    expect(firstOpaqueBackgroundColor(['rgba(0, 0, 0, 0.03)'])).toBe('rgb(255, 255, 255)')
+    expect(firstOpaqueBackgroundColor(['rgba(0, 0, 0, 0)'])).toBe('rgb(255, 255, 255)')
   })
 })
 

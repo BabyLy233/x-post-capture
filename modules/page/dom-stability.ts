@@ -1,3 +1,6 @@
+import { parseCssColor } from '../capture/background-color'
+import { applyTransparentBackground, type MaskRecord } from '../filter/dom-filter'
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -121,6 +124,25 @@ export async function preparePageForCapture(root: Element): Promise<void> {
   await Promise.all([waitForFonts(), waitForImages(root), waitForVideos(root)])
   await waitForDomStability(root)
   await waitFrames(1)
+}
+
+/**
+ * 截图期间临时去掉祖先链上的半透明背景层（典型为时间线的悬停背景）。
+ * 不透明层和完全透明层不动；既保证截图内底色是静止状态的页面背景，
+ * 也让按不透明背景色补充的留白与内底色严格一致、无接缝。
+ * 返回的记录由调用方在截图结束后用 restoreAllMasks 还原。
+ */
+export function suppressTranslucentAncestorBackgrounds(article: HTMLElement): MaskRecord[] {
+  const records: MaskRecord[] = []
+  let node: HTMLElement | null = article
+  while (node && node !== document.body) {
+    const color = parseCssColor(getComputedStyle(node).backgroundColor)
+    if (color && color.a > 0 && color.a < 1) {
+      records.push(applyTransparentBackground(node, 'rule'))
+    }
+    node = node.parentElement
+  }
+  return records
 }
 
 export { delay }

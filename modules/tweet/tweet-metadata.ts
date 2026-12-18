@@ -97,18 +97,26 @@ export function findIdentityElementsToBlur(article: HTMLElement): HTMLElement[] 
   const addAuthorOf = (root: HTMLElement) => {
     const nameAnchor = findNameAnchor(root)
     add(nameAnchor)
+    let nameAdded = Boolean(nameAnchor)
     const author = extractTweetMetadata(root).author
+    let handleAdded = false
     if (author) {
-      for (const anchor of queryOwned<HTMLAnchorElement>(root, 'a[href^="/"]')) {
-        if ((anchor.getAttribute('href') ?? '').replace(/\/+$/, '') !== `/${author}`) continue
-        if (normalizeText(anchor.textContent).startsWith('@')) add(anchor)
+      for (const anchor of queryOwned<HTMLAnchorElement>(root, 'a[href]')) {
+        if (!isProfilePath(anchor)) continue
+        if (new URL(anchor.href).pathname.replace(/\/+$/, '') !== `/${author}`) continue
+        if (normalizeText(anchor.textContent).startsWith('@')) {
+          add(anchor)
+          handleAdded = true
+        }
       }
     }
     // 没有真实链接时（如引用推文只有文本节点），按 User-Name 里的文本叶子定位
     if (!nameAnchor) {
       const userName = root.querySelector<HTMLElement>('[data-testid="User-Name"]')
-      if (userName) addUserNameLeaves(userName, add)
+      if (userName) nameAdded = addUserNameLeaves(userName, add) || nameAdded
     }
+    // 新版引用推文没有昵称/@账号链接、状态链接在 article 之外，两者都找不到时按纯文本定位
+    if (!nameAdded || !handleAdded) addPlainTextIdentities(root, add)
   }
   const addMentionsIn = (textRoot: HTMLElement) => {
     for (const anchor of textRoot.querySelectorAll<HTMLAnchorElement>('a[href]')) {
@@ -142,11 +150,12 @@ export function findIdentityElementsToBlur(article: HTMLElement): HTMLElement[] 
       addAuthorOf(nested)
       for (const text of queryOwned<HTMLElement>(nested, TWEET_TEXT_SELECTOR)) addMentionsIn(text)
     }
-    // 引用推文（经典版）：卡片内的 div[role="link"] 容器（判定标准与 queryOwned 一致）
+    // 引用推文（经典版）：卡片内的 div[role="link"] 容器（判定标准与 queryOwned 一致；
+    // 正文选择器同时认经典版 tweetText 与新版无 testid 的文本，避免新旧结构混搭时漏掉）
     for (const container of rootArticle.querySelectorAll<HTMLElement>('div[role="link"]')) {
-      if (!container.querySelector('[data-testid="tweetText"]')) continue
+      if (!container.querySelector(TWEET_TEXT_SELECTOR)) continue
       addQuoteIdentities(container, add)
-      for (const text of container.querySelectorAll<HTMLElement>('[data-testid="tweetText"]')) {
+      for (const text of container.querySelectorAll<HTMLElement>(TWEET_TEXT_SELECTOR)) {
         addMentionsIn(text)
       }
     }
@@ -171,14 +180,76 @@ function addQuoteIdentities(
   container: HTMLElement,
   add: (el: Element | null | undefined) => void,
 ): void {
+  let added = false
+  const trackedAdd = (el: Element | null | undefined) => {
+    if (el instanceof HTMLElement) added = true
+    add(el)
+  }
   if (container.querySelectorAll('[data-testid="tweetText"]').length === 1) {
     const userName = container.querySelector<HTMLElement>('[data-testid="User-Name"]')
-    if (userName && addUserNameLeaves(userName, add)) return
+    if (userName && addUserNameLeaves(userName, trackedAdd)) return
   }
   for (const anchor of container.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     if (!isProfilePath(anchor)) continue
-    if (normalizeText(anchor.textContent)) add(anchor)
+    if (normalizeText(anchor.textContent)) trackedAdd(anchor)
   }
+  if (!added) addPlainTextIdentities(container, trackedAdd)
+}
+
+/**
+ * 纯文本形态的作者昵称与 @账号（新版引用推文：头部无链接、状态链接在 article 之外）。
+ * 先定位头部的 @账号叶子（正文里的提及不算），再在它最近的共同容器内找昵称叶子；
+ * 找不到昵称时只打码 @账号，不越级去模糊头部时间等其他文本。
+ */
+function addPlainTextIdentities(
+  root: HTMLElement,
+  add: (el: Element | null | undefined) => void,
+): void {
+  let handleLeaf: HTMLElement | null = null
+  for (const el of root.querySelectorAll<HTMLElement>('span, div')) {
+    if (el.children.length > 0) continue
+    if (!/^@[\w]{1,30}$/.test(el.textContent.trim())) continue
+    if (el.closest('a[href*="/status/"]')) continue
+    if (isInsideTweetText(el, root)) continue
+    handleLeaf = el
+    break
+  }
+  if (!handleLeaf) return
+  add(handleLeaf)
+  const nameLeaf = findNameLeafNear(handleLeaf, root)
+  if (nameLeaf) add(nameLeaf)
+}
+
+function isInsideTweetText(element: HTMLElement, root: HTMLElement): boolean {
+  let node: HTMLElement | null = element
+  while (node && node !== root) {
+    if (node.matches(TWEET_TEXT_SELECTOR)) return true
+    node = node.parentElement
+  }
+  return false
+}
+
+/** 从 @账号叶子向上找最近共同容器里的首个文本叶子作为昵称（时间文本不算） */
+function findNameLeafNear(handleLeaf: HTMLElement, root: HTMLElement): HTMLElement | null {
+  let container = handleLeaf.parentElement
+  for (let depth = 0; depth < 4 && container; depth += 1) {
+    const candidate = Array.from(container.querySelectorAll<HTMLElement>('span, div')).find(
+      (el) => {
+        if (el === handleLeaf || el.children.length > 0) return false
+        const text = el.textContent.trim()
+        if (!text || text.startsWith('@') || isTimeLikeText(text)) return false
+        return !el.closest('a[href*="/status/"]')
+      },
+    )
+    if (candidate) return candidate
+    if (container === root) break
+    container = container.parentElement
+  }
+  return null
+}
+
+function isTimeLikeText(text: string): boolean {
+  return /^\d+(\.\d+)?\s*(秒|分钟|小时|天|[smhd])$/i.test(text) || /^\d{4}年/.test(text)
 }
 
 /** User-Name 里承载昵称与 @账号的文本叶子（时间链接内的文本不算） */

@@ -10,7 +10,7 @@ import {
 } from '@/modules/tweet/tweet-detector'
 import { buildCaptureMetadata } from '@/modules/tweet/tweet-metadata'
 
-import { compositeBackgroundColors, parseCssColor } from './background-color'
+import { firstOpaqueBackgroundColor, parseCssColor } from './background-color'
 
 const MAX_STITCH_SEGMENTS = 30
 const STITCH_OVERLAP = 24
@@ -61,9 +61,10 @@ export function getTweetContentRect(article: HTMLElement): DOMRect {
 
 /**
  * 推文所在层级的有效背景色，用于给输出图片补充留白。
- * 时间线里推文外层带鼠标悬停时才出现的半透明背景（如 rgba(0,0,0,0.03)），
- * 直接拿它填充留白会得到近透明像素、在深色背景下显示为黑边，
- * 因此要把祖先链的颜色逐层合成，直到遇见第一个不透明层为止。
+ * 时间线里推文外层带鼠标悬停时才出现的半透明背景（如 rgba(0,0,0,0.03)）不算：
+ * 直接拿它填充留白会得到近透明像素、在深色背景下显示为黑边；把它合成进留白
+ * 又会在悬停消失后的截图里和白色底色之间留下灰色接缝。因此跳过所有半透明层，
+ * 取祖先链上第一个不透明层（静止状态的页面背景）。
  */
 export function getEffectiveBackgroundColor(element: HTMLElement): string {
   const colors: string[] = []
@@ -82,7 +83,7 @@ export function getEffectiveBackgroundColor(element: HTMLElement): string {
     }
     node = node.parentElement
   }
-  return compositeBackgroundColors(colors)
+  return firstOpaqueBackgroundColor(colors)
 }
 
 export function getViewportInfo(): ViewportInfo {

@@ -23,12 +23,12 @@ export function describeElement(element: Element): string {
   return role ? `${tag}[role="${role}"]` : tag
 }
 
-export function applyMask(
+function createMaskRecord(
   element: HTMLElement,
   hideMode: HideMode,
   source: MaskRecord['source'],
 ): MaskRecord {
-  const record: MaskRecord = {
+  return {
     id: `mask-${++maskCounter}`,
     element,
     originalStyle: element.hasAttribute('style') ? element.getAttribute('style') : null,
@@ -37,6 +37,14 @@ export function applyMask(
     source,
     saved: false,
   }
+}
+
+export function applyMask(
+  element: HTMLElement,
+  hideMode: HideMode,
+  source: MaskRecord['source'],
+): MaskRecord {
+  const record = createMaskRecord(element, hideMode, source)
   if (hideMode === 'remove-space') {
     element.style.setProperty('display', 'none', 'important')
   } else if (hideMode === 'blur') {
@@ -45,6 +53,20 @@ export function applyMask(
   } else {
     element.style.setProperty('visibility', 'hidden', 'important')
   }
+  return record
+}
+
+/**
+ * 临时把背景设为透明并禁用过渡（截图期间去掉悬停等瞬态半透明背景用），
+ * 记录的原 style 可用 restoreMask 还原。hideMode 仅为记录占位，布局不受影响。
+ */
+export function applyTransparentBackground(
+  element: HTMLElement,
+  source: MaskRecord['source'],
+): MaskRecord {
+  const record = createMaskRecord(element, 'keep-space', source)
+  element.style.setProperty('background-color', 'transparent', 'important')
+  element.style.setProperty('transition', 'none', 'important')
   return record
 }
 
@@ -71,10 +93,30 @@ export function restoreAllMasks(records: MaskRecord[]): void {
 const QUOTES_SELECTOR = 'a[href*="/quotes"]'
 
 /**
- * 内置过滤：截图时默认去掉推文底部的「相关」下拉与「查看引用」入口。
+ * 操作栏右下角的 Grok、收藏、分享按钮：新版按图标定位（Grok 是内联 svg 无 use 引用），
+ * 经典版按 data-testid / aria-label。只在操作设置开关开启时隐藏，默认保留。
+ * 时间线操作栏里并没有浏览量按钮（详情页的浏览量在时间信息行），不要误藏 bar-chart。
+ */
+const ENGAGEMENT_BUTTONS_SELECTOR = [
+  ':is(button, [role="button"]):has(svg[data-icon="icon-logo-grok"])',
+  ':is(button, [role="button"])[aria-label*="Grok"]',
+  ':is(button, [role="button"]):has(use[href*="grok"])',
+  '[data-engagement-action="grok"]',
+  ':is(button, [role="button"]):has(use[href="#icon-bookmark"])',
+  ':is(button, [role="button"]):has(use[href="#icon-share-ios"])',
+  '[data-testid="bookmark"]',
+  '[data-testid="share"]',
+].join(', ')
+
+/**
+ * 内置过滤：截图时默认去掉推文底部的「相关」下拉与「查看引用」入口；
+ * hideEngagementButtons 开启时再去掉操作栏的 Grok、收藏与分享按钮。
  * 只匹配推文内的链接 / 按钮，不会误伤正文。
  */
-export function applyBuiltinFilters(article: HTMLElement): MaskRecord[] {
+export function applyBuiltinFilters(
+  article: HTMLElement,
+  hideEngagementButtons = false,
+): MaskRecord[] {
   const records: MaskRecord[] = []
   const seen = new Set<HTMLElement>()
   const hide = (element: Element | null) => {
@@ -94,6 +136,15 @@ export function applyBuiltinFilters(article: HTMLElement): MaskRecord[] {
     if (!text) continue
     if (text === '相关' || text.startsWith('查看引用')) {
       hide(control)
+    }
+  }
+  if (hideEngagementButtons) {
+    for (const control of Array.from(
+      article.querySelectorAll<HTMLElement>(ENGAGEMENT_BUTTONS_SELECTOR),
+    )) {
+      // 只处理本条推文操作栏里的按钮，引用推文的同名控件不在截图裁切范围内
+      const group = control.closest('[role="group"]')
+      if (group && group.closest('article') === article) hide(control)
     }
   }
   return records
